@@ -23,6 +23,9 @@ const messages = {
   INVALID_TRANSITION: "Action unavailable in this state.",
   STALE_VERSION: "Request changed. Refresh and try again.",
   INVALID_INPUT: "Check the supplied fields.",
+  RATE_LIMITED: "Too many drafting attempts. Try again in a minute.",
+  INVALID_SUGGESTION: "The suggestion was incomplete. Try again or enter the request manually.",
+  AI_UNAVAILABLE: "AI drafting is unavailable. You can still write your request manually.",
   INTERNAL: "Unable to complete the request.",
 };
 

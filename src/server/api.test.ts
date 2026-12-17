@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { describe, afterEach, beforeEach, expect, it, vi } from "vitest";
+import { POST as extract } from "@/app/api/drafts/extract/route";
 import { GET, POST } from "@/app/api/requests/route";
 import { GET as detail } from "@/app/api/requests/[id]/route";
 import { POST as change } from "@/app/api/requests/[id]/transitions/route";
@@ -44,6 +45,9 @@ it("rejects expired, missing or forged sessions", async () => {
   expect((await GET(new Request(origin))).status).toBe(401);
 });
 it("fails closed on hosted or production demo configuration", () => {
+  vi.stubEnv("FLOWDESK_MODE", undefined);
+  expect(configuration).toThrow();
+  vi.stubEnv("FLOWDESK_MODE", "demo");
   vi.stubEnv("VERCEL", "1");
   expect(configuration).toThrow();
   vi.stubEnv("VERCEL", undefined);
@@ -109,3 +113,63 @@ it("redacts unexpected errors", async () => {
   expect(response.status).toBe(500);
   expect(await response.text()).not.toContain("private detail");
 });
+
+describe("assisted drafting", () => {
+  beforeEach(() => {
+    vi.stubEnv("AI_API_KEY", "fixture");
+    vi.stubEnv("AI_MODEL", "test-model");
+    vi.stubGlobal("fetch", vi.fn());
+  });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("denies unauthenticated, cross-origin, reviewer and invalid requests before provider access", async () => {
+    expect((await extract(post({ text: "hello" }))).status).toBe(401);
+    login("Reviewer");
+    expect((await extract(post({ text: "hello" }))).status).toBe(403);
+    login();
+    expect((await extract(post({ text: "hello" }, "https://wrong.example"))).status).toBe(403);
+    expect((await extract(post({ text: "hello", status: "SUBMITTED" }))).status).toBe(422);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("returns a trimmed suggestion without creating or submitting a request", async () => {
+    login();
+    vi.mocked(fetch).mockResolvedValueOnce(provider(draft));
+    const response = await extract(post({ text: "notes" }));
+    expect(await response.json()).toEqual({ data: { title: "Title", description: "Body" } });
+    expect((await (await GET(new Request(origin))).json()).data.items).toEqual([]);
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body))).toMatchObject({
+      input: "notes", store: false, text: { format: { strict: true, type: "json_schema" } },
+    });
+  });
+
+  it("rejects untrusted output and handles outages without blocking manual creation", async () => {
+    login();
+    vi.mocked(fetch).mockResolvedValueOnce(provider({ ...draft, action: "approve" }))
+      .mockResolvedValueOnce(Response.json({ status: "incomplete" }))
+      .mockRejectedValueOnce(new Error("sensitive detail"));
+    for (const status of [502, 502, 503]) {
+      const response = await extract(post({ text: "notes" }));
+      expect(response.status).toBe(status);
+      expect(await response.text()).not.toContain("sensitive detail");
+    }
+    vi.stubEnv("AI_API_KEY", "");
+    expect((await extract(post({ text: "notes" }))).status).toBe(503);
+    expect((await POST(post(draft))).status).toBe(201);
+  });
+
+  it("throttles by user, independently of the session cookie", async () => {
+    login("Creator B");
+    vi.mocked(fetch).mockImplementation(async () => provider(draft));
+    for (let i = 0; i < 5; i++) expect((await extract(post({ text: "notes" }))).status).toBe(200);
+    login("Creator B");
+    expect((await extract(post({ text: "notes" }))).status).toBe(429);
+    expect(fetch).toHaveBeenCalledTimes(5);
+  });
+});
+
+function provider(value: unknown) {
+  return Response.json({ status: "completed", output: [
+    { type: "message", content: [{ type: "output_text", text: JSON.stringify(value) }] },
+  ] });
+}

@@ -3,6 +3,7 @@ import { AppError } from "../domain/workflow";
 const codes = {
   BAD_REQUEST: 400, UNAUTHENTICATED: 401, FORBIDDEN: 403, NOT_FOUND: 404,
   STALE_VERSION: 409, INVALID_TRANSITION: 409, INVALID_INPUT: 422, INTERNAL: 500,
+  RATE_LIMITED: 429, INVALID_SUGGESTION: 502, AI_UNAVAILABLE: 503,
 } satisfies Record<AppError["code"], number>;
 const headers = { "Cache-Control": "private, no-store" };
 

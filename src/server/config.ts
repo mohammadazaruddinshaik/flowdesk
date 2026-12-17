@@ -3,7 +3,7 @@ import { AppError } from "../domain/workflow";
 
 export function configuration() {
   const mode = process.env.FLOWDESK_MODE;
-  if ((!mode || mode === "demo") && process.env.NODE_ENV === "development" &&
+  if (mode === "demo" && process.env.NODE_ENV === "development" &&
     !process.env.VERCEL && !process.env.NETLIFY && !process.env.RENDER) {
     return { mode: "demo" } as const;
   }
