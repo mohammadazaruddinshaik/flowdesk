@@ -11,6 +11,10 @@ const reviewer: User = { id: crypto.randomUUID(), role: "REVIEWER" };
 const actors = { owner, other, reviewer };
 const sql = readFileSync("supabase/migrations/202612170001_flowdesk.sql", "utf8");
 
+const smoke = readFileSync("supabase/checks/workflow_smoke.sql", "utf8");
+const repair = readFileSync("supabase/migrations/202612170002_writer_identity.sql", "utf8");
+const access = readFileSync("supabase/checks/writer_access.sql", "utf8");
+
 beforeAll(async () => {
   await db.exec(`
     create role anon;
@@ -19,7 +23,7 @@ beforeAll(async () => {
     create schema auth;
     create table auth.users(id uuid primary key);
     create function auth.uid() returns uuid language sql
-      as $$ select current_setting('app.uid')::uuid $$;
+      as $$ select coalesce(nullif(current_setting('request.jwt.claim.sub',true),''), current_setting('app.uid'))::uuid $$;
     grant usage on schema auth to authenticated;
   `);
   await db.exec(sql);
@@ -27,7 +31,48 @@ beforeAll(async () => {
     await db.query("insert into auth.users values ($1)", [actor.id]);
     await db.query("insert into profiles values ($1,$2)", [actor.id, actor.role]);
   }
+  // Simulate managed postgres lacking WITH GRANT OPTION for the Auth schema.
+  await db.exec("revoke usage on schema auth from flowdesk_writer");
+  const before = await db.exec(smoke);
+  expect(before.at(-2)?.rows).toEqual([{ diagnostic: "create_draft 42501 permission denied for schema auth" }]);
+  await signIn(owner);
+  for (const query of [
+    "select * from create_draft('{\"title\":\"Sample\",\"description\":\"Body\"}')",
+    "select * from transition_request(gen_random_uuid(),'{\"action\":\"submit\",\"expectedVersion\":1}')",
+  ]) {
+    await expect(db.query(query)).rejects.toMatchObject({
+      code: "42501", message: "permission denied for schema auth",
+    });
+  }
+  await db.exec(`
+    reset role;
+    revoke execute on function auth.uid() from public, flowdesk_writer;
+    grant execute on function auth.uid() to authenticated;
+  `);
+  await db.exec(repair);
 }, 30000);
+
+it("exercises both repaired RPCs as authenticated users and rolls the sample back", async () => {
+  await db.exec("reset role");
+  const before = await db.query("select count(*) from requests");
+  const result = await db.exec(smoke);
+  expect(result.at(-2)?.rows).toEqual([{ diagnostic: "PASS: DRAFT v1 -> SUBMITTED v2 -> APPROVED v3" }]);
+  expect((await db.query("select count(*) from requests")).rows).toEqual(before.rows);
+});
+
+it("preserves restricted ownership, RLS, RETURNING and RPC grants without writer Auth access", async () => {
+  await db.exec("reset role");
+  const { rows } = await db.query(access);
+  expect(rows[0]).toEqual({
+    writer_auth_usage: false, writer_uid_execute: false, writer_public_usage: true,
+    writer_private_usage: true, writer_clean_execute: true, writer_reads_profiles: true,
+    writer_reads_returning: true, writer_insert_columns: true, writer_update_columns: true,
+    rls_enabled: true, restricted_writer: true, direct_writes_blocked: true,
+    rpc_grants_and_owner: true, both_use_helper: true,
+  });
+  await signIn(owner);
+  await expect(db.query("select flowdesk_private.current_user_id()")).rejects.toMatchObject({ code: "42501" });
+});
 afterAll(async () => { await db.close(); });
 
 async function signIn(actor: User) {

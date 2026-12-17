@@ -18,7 +18,7 @@ Demo requires explicit FLOWDESK_MODE=demo in development. For normal Supabase us
 ## Supabase setup
 
 1. Create a fresh Supabase project in the dashboard. Save the database password privately. Use a separate disposable project for integration tests.
-2. In SQL Editor, run [the migration](supabase/migrations/202612170001_flowdesk.sql) once as the project postgres role. It creates enums, tables, policies, a restricted function owner and two RPCs in one transaction. Do not use a privileged key in the application.
+2. In SQL Editor, run [the initial migration](supabase/migrations/202612170001_flowdesk.sql) once as the project postgres role, then run [the writer identity migration](supabase/migrations/202612170002_writer_identity.sql) as postgres. It creates enums, tables, policies, a restricted function owner and two RPCs in one transaction. Do not use a privileged key in the application.
 3. In Authentication, enable email/password sign-in under Providers. Disable public signup for a provisioned-only deployment. Under Users, use Add user → Create new user three times. Use two Creator accounts and one Reviewer account with separate strong passwords. Confirm their emails or use Auto Confirm for test accounts. Copy their user UUIDs.
 4. In SQL Editor, replace every placeholder below with its corresponding UUID and execute once. Only an administrator should manage these roles.
 
@@ -39,6 +39,16 @@ NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_<replace>
 ```
 
 6. Restart the development server. The email/password form replaces the account chooser. Sign in with each provisioned account. An account without a profile must be denied access. See the [Supabase SSR guide](https://supabase.com/docs/guides/auth/server-side/nextjs) for cookie handling.
+
+## Repair an existing managed project
+
+If the original migration was already applied, do not rerun it. In SQL Editor as postgres, run each complete file separately.
+
+1. Run [the privilege report](supabase/checks/writer_access.sql) and [the rollback-only workflow check](supabase/checks/workflow_smoke.sql). The latter simulates authenticated subjects using one provisioned Creator and Reviewer. It tests database authorization, not browser login. It does not persist a sample. Run the full script including ROLLBACK.
+2. If the diagnostic reports create_draft 42501 permission denied for schema auth or function uid, run [202612170002_writer_identity.sql](supabase/migrations/202612170002_writer_identity.sql). If the check passes before migration or returns a different error, investigate the specific failure before changing permissions.
+3. Rerun both checks. Expect both_use_helper and all application permissions checks to be true. Direct writer Auth usage and UID execute may stay false. Expect PASS for draft, submission and approval. Then test the browser flow below. In development, database failures log only an operation, allowlisted code and sanitized category with the prefix [FlowDesk DB].
+
+The [managed Auth schema grant limitation](https://supabase.com/kb/troubleshooting/permission-errors-when-granting-custom-roles-access-to-the-auth-schema-9e32e7) can leave a writer without schema usage despite a successful migration. The repair exposes only the current caller UUID to the writer via a private helper. It preserves direct-write restrictions, role checks and RLS.
 
 ## Verify the workspace
 

@@ -37,3 +37,35 @@ it.each([
     .rejects.toMatchObject({ code, message: expect.not.stringContaining("private SQL") });
   await expect(repo.getRequest({ ...actor, id: "other" }, "id")).rejects.toMatchObject({ code: "FORBIDDEN" });
 });
+
+it("sends exact RPC argument names for a trusted Creator and sanitizes permission failures", async () => {
+  const error = {
+    code: "42501", message: "permission denied for schema auth",
+    details: "private database context", hint: "private hint",
+  };
+  const rpc = vi.fn(() => ({ single: async () => ({ error }) }));
+  const client = Object.assign(session({ role: "CREATOR" }), { rpc });
+  const actor = await resolveUser(client);
+  const repository = supabaseRepository(client, actor);
+  const draft = { title: "Private title", description: "Private description" };
+  const command = { action: "submit", expectedVersion: 1 } as const;
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.stubEnv("NODE_ENV", "development");
+  try {
+    await expect(repository.createDraft(actor, draft)).rejects.toMatchObject({
+      code: "FORBIDDEN", message: "Operation not permitted.",
+    });
+    await expect(repository.transitionRequest(actor, "id", command)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(rpc.mock.calls).toEqual([
+      ["create_draft", { payload: draft }],
+      ["transition_request", { request_id: "id", payload: command }],
+    ]);
+    expect(warn.mock.calls).toEqual([
+      ["[FlowDesk DB]", "create_draft", "42501", "schema auth"],
+      ["[FlowDesk DB]", "transition_request", "42501", "schema auth"],
+    ]);
+  } finally {
+    warn.mockRestore();
+    vi.unstubAllEnvs();
+  }
+});
