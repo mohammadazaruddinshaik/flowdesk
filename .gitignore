@@ -23,9 +23,13 @@ next-env.d.ts
 supabase/.temp/
 supabase/.branches/
 
-.env.e2e.local
 playwright-report/
 test-results/
 playwright/.auth/
+.auth/
+storageState*.json
+storage-state*.json
+*.har
+*.pfx
 playwright/.server/
 blob-report/

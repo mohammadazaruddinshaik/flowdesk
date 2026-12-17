@@ -1,99 +1,123 @@
 # FlowDesk
 
-FlowDesk is a role-based request workspace. Creators save, submit and cancel their requests. Reviewers decide submitted requests and inspect past decisions. See [requirements](REQUIREMENTS.md), [architecture](ARCHITECTURE.md) and [working agreements](AGENTS.md).
+FlowDesk lets a Creator prepare a request, submit it for review and track the decision. Reviewers work from a shared queue and confirm approvals or rejections. The server checks every action against the current user, request owner, status and version.
 
-## Install and run
-
-Use Node.js 22 LTS (22.14 or newer) and npm. For an isolated local demo, start a single development server with an explicit mode override. This leaves any existing Supabase configuration file untouched.
+**Try it locally** with Node.js 22.14+ and npm. From a clean checkout, run these commands in a macOS or Linux shell.
 
 ```sh
 npm ci
 FLOWDESK_MODE=demo npm run dev -- --hostname localhost
 ```
 
-Open http://localhost:3000/sign-in and choose Creator A, Creator B or Reviewer. Sign out and switch accounts to inspect visibility. Use separate browser profiles for simultaneous sessions. Data and opaque sessions are process-local and reset on restart. Use a single local dev server. Do not expose it through a tunnel or reverse proxy.
+Open [the local sign-in page](http://localhost:3000/sign-in). Choose **Creator A**, save a draft and submit it. In a separate browser profile, choose **Reviewer** and approve it. Refresh Creator A’s list to see the decision. **Creator B** cannot see the request.
 
-Demo requires explicit FLOWDESK_MODE=demo in development. For normal Supabase use, stop that process and run npm run dev with the settings below. Demo accepts loopback hosts only. Production builds can be compiled without credentials. Running a production server requires Supabase mode and an HTTPS origin. There is no fallback to demo on production, Vercel, Render or Netlify.
+Demo mode needs no database, containers, cloud accounts or AI key. It uses opaque, eight-hour sessions and an in-memory store shared by one development process. Restarting clears the store. Keep it on loopback. Production rejects demo mode.
+
+[Architecture](ARCHITECTURE.md) · [Acceptance criteria](REQUIREMENTS.md) · [Compliance report](COMPLIANCE.md) · [Demo script](DEMO.md)
+
+## What each role can do
+
+| Role | Workspace | Permitted actions |
+| --- | --- | --- |
+| Creator | Own requests in all five states, with counts and status tracking | Write a draft manually or review an AI suggestion, save, submit or cancel |
+| Reviewer | All submitted requests and past approvals and rejections | Inspect a submission and confirm one final decision |
+
+Both dashboards support search by title or description, filtering, sorting, pagination and responsive navigation. Details show the current state, creation time and last update in UTC.
+
+```mermaid
+stateDiagram-v2
+    [*] --> DRAFT : Creator saves
+    DRAFT --> SUBMITTED : Owner submits
+    DRAFT --> CANCELLED : Owner cancels
+    SUBMITTED --> CANCELLED : Owner cancels
+    SUBMITTED --> APPROVED : Reviewer approves
+    SUBMITTED --> REJECTED : Reviewer rejects
+    APPROVED --> [*]
+    REJECTED --> [*]
+    CANCELLED --> [*]
+```
+
+**Workflow assumptions.** Only the owning Creator may cancel a draft or submission. Rejected requests retain the decision. All three final states are immutable. Text is editable before saving. Saved requests cannot be rewritten, reopened or deleted. Drafts and cancellations stay private to the Creator. Decision history shows final records, without a per-event audit trail.
+
+## Architecture and stack
+
+Next.js 16 App Router, React 19, strict TypeScript, Tailwind CSS, Lucide, Zod, Supabase Auth and PostgreSQL. Testing uses Vitest, React Testing Library, PGlite and Playwright.
+
+```mermaid
+flowchart TD
+    Browser[Browser] --> UI[App Router pages and server actions]
+    Browser --> API[Route Handlers and Zod]
+    UI --> Auth[Server session and trusted role]
+    API --> Auth
+    Auth --> Service[Request service]
+    Service --> Rules[Pure transition validator]
+    Service --> Repo[Repository interface]
+    Repo --> Memory[Local memory store]
+    Repo --> DB[Supabase PostgreSQL with RLS and restricted RPCs]
+    Auth -->|Creator explicitly requests a suggestion| AI[Server-only OpenAI adapter]
+    AI --> Preview[Validated editable preview]
+```
+
+- **Identity.** Supabase SSR uses cookies. Next.js Proxy refreshes the page session. The server verifies the user with `auth.getUser()` and reads the provisioned role from `profiles`. A missing profile denies access. The client cannot set identity, owner, role or target status.
+- **Database access.** Row Level Security (RLS) scopes reads. Authenticated clients cannot write tables directly. The caller’s session invokes `create_draft` or `transition_request`. These functions repeat authorization and input checks using a restricted writer and a private helper for the caller’s UUID. No service-role key is required.
+- **Concurrency.** The service checks [the allowed transitions](src/domain/workflow.ts). PostgreSQL locks the row, rechecks the expected version and state, then increments the version once in the same transaction. A losing operation returns 409, or 404 if visibility was lost. The UI reloads without replaying the decision. The memory store checks and writes synchronously.
+- **Scale.** The service reads the visible set in batches. Search, sorting, counts and pagination use that snapshot. Refresh or refocus to load changes. Larger datasets would need database-side filtering and aggregation.
 
 ## Supabase setup
 
-1. Create a fresh Supabase project in the dashboard. Save the database password privately. Use a separate disposable project for integration tests.
-2. In SQL Editor, run [the initial migration](supabase/migrations/202612170001_flowdesk.sql) once as the project postgres role, then run [the writer identity migration](supabase/migrations/202612170002_writer_identity.sql) as postgres. It creates enums, tables, policies, a restricted function owner and two RPCs in one transaction. Do not use a privileged key in the application.
-3. In Authentication, enable email/password sign-in under Providers. Disable public signup for a provisioned-only deployment. Under Users, use Add user → Create new user three times. Use two Creator accounts and one Reviewer account with separate strong passwords. Confirm their emails or use Auto Confirm for test accounts. Copy their user UUIDs.
-4. In SQL Editor, replace every placeholder below with its corresponding UUID and execute once. Only an administrator should manage these roles.
+For a **new project**, create a managed Supabase project and use SQL Editor as `postgres`. Run each complete file in this order.
+
+1. [Schema, policies and RPCs](supabase/migrations/202612170001_flowdesk.sql)
+2. [Restricted writer identity helper](supabase/migrations/202612170002_writer_identity.sql)
+
+Do not reapply the initial migration to an existing project. The second migration addresses [restricted access to the managed Auth schema](https://supabase.com/kb/troubleshooting/permission-errors-when-granting-custom-roles-access-to-the-auth-schema-9e32e7).
+
+Under **Authentication → Providers**, enable email/password. Disable public signups for a provisioned workspace. Under **Users → Add user**, create and confirm three separate test users. Keep passwords private. Substitute their Auth UUIDs below and run once in SQL Editor.
 
 ```sql
 insert into public.profiles (id, role) values
   ('<CREATOR_A_UUID>', 'CREATOR'),
   ('<CREATOR_B_UUID>', 'CREATOR'),
   ('<REVIEWER_UUID>', 'REVIEWER');
-select id, role from public.profiles order by role, id;
 ```
 
-5. From the project Connect dialog and Settings → API Keys, copy the project URL and publishable key. Set the following in an ignored .env.local file for local use or in the Vercel project environment before building and deploying. Use the project's HTTPS URL and current sb_publishable_ key. Never paste real values into .env.example.
+Check [writer access](supabase/checks/writer_access.sql) and run the [workflow smoke check](supabase/checks/workflow_smoke.sql) including its final rollback. The writer can operate without direct Auth schema access. Expect the helper check to be true and the workflow to reach approved version 3. This simulates database identities. Verify browser sign-in separately.
 
-```dotenv
-FLOWDESK_MODE=supabase
-NEXT_PUBLIC_SUPABASE_URL=https://<project-ref>.supabase.co
-NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_<replace>
-```
+### Environment
 
-6. Restart the development server. The email/password form replaces the account chooser. Sign in with each provisioned account. An account without a profile must be denied access. See the [Supabase SSR guide](https://supabase.com/docs/guides/auth/server-side/nextjs) for cookie handling.
+Copy [.env.example](.env.example) to `.env.local` if it does not already exist. For managed mode use the project URL and publishable key from Supabase. Restart with `npm run dev` after changes.
 
-## Repair an existing managed project
+| Variable | Required on Vercel | Purpose |
+| --- | --- | --- |
+| `FLOWDESK_MODE` | Yes | Set to `supabase`. Only local development accepts `demo`. |
+| `NEXT_PUBLIC_SUPABASE_URL` | Yes | HTTPS project URL |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Yes | Publishable key with the `sb_publishable_` prefix |
+| `AI_API_KEY` | For AI | Server-only OpenAI project key |
+| `AI_MODEL` | For AI | Server-only model identifier supporting Responses structured output |
 
-If the original migration was already applied, do not rerun it. In SQL Editor as postgres, run each complete file separately.
+Set all five for the complete demonstration. Never put private keys in public variables. Keep local credentials, browser sessions and test artifacts out of Git.
 
-1. Run [the privilege report](supabase/checks/writer_access.sql) and [the rollback-only workflow check](supabase/checks/workflow_smoke.sql). The latter simulates authenticated subjects using one provisioned Creator and Reviewer. It tests database authorization, not browser login. It does not persist a sample. Run the full script including ROLLBACK.
-2. If the diagnostic reports create_draft 42501 permission denied for schema auth or function uid, run [202612170002_writer_identity.sql](supabase/migrations/202612170002_writer_identity.sql). If the check passes before migration or returns a different error, investigate the specific failure before changing permissions.
-3. Rerun both checks. Expect both_use_helper and all application permissions checks to be true. Direct writer Auth usage and UID execute may stay false. Expect PASS for draft, submission and approval. Then test the browser flow below. In development, database failures log only an operation, allowlisted code and sanitized category with the prefix [FlowDesk DB].
+### AI-assisted drafting
 
-The [managed Auth schema grant limitation](https://supabase.com/kb/troubleshooting/permission-errors-when-granting-custom-roles-access-to-the-auth-schema-9e32e7) can leave a writer without schema usage despite a successful migration. The repair exposes only the current caller UUID to the writer via a private helper. It preserves direct-write restrictions, role checks and RLS.
+In **New request → Draft with AI**, enter nonconfidential notes and choose **Generate suggestion**. The server sends only those notes and drafting instructions to the [OpenAI Responses API](https://developers.openai.com/api/docs/guides/structured-outputs) with a strict two-field JSON schema, no tools and storage disabled. Zod validates the result. The Creator can inspect, apply and edit it before a separate save. Extraction cannot submit, approve or grant access.
 
-## Verify the workspace
+Manual entry works without the provider. A 15-second timeout and five attempts per Creator per minute limit usage. The counter is per process, so configure provider spending controls for multi-instance deployments.
 
-1. In Creator A, select New request and save a draft. Check the wording before saving. Saved text is final. Open details and submit for review.
-2. Sign in as Creator B in another browser profile and confirm the item is absent. Sign in as Reviewer to inspect the submitted item. Approve or reject and confirm. Check Decision history.
-3. Return to Creator A and refresh. Verify the decision and last update. Try cancelling a separate draft and a submitted request. Use search, the metric cards, navigation and status selector to narrow the list.
-4. Timestamps are UTC. The progress indicator shows workflow steps, without invented event times. History shows final decisions across the visible workspace, not an audit log.
+## HTTP API
 
-## Optional AI drafting
+Sign in first. Requests use the same-origin session cookie. POST requires a matching Origin and JSON body. Responses use `{ "data": ... }` or `{ "error": { "code": "...", "message": "..." } }` with field errors where applicable.
 
-Set AI_API_KEY and AI_MODEL in the server environment and restart. Use an OpenAI project API key and a model supporting [structured output via Responses](https://developers.openai.com/api/docs/guides/structured-outputs). Keep both values server-side. No additional SDK or database migration is required.
+| Method | Path | Input or result |
+| --- | --- | --- |
+| GET | `/api/requests?status=SUBMITTED` | Optional status filter. Returns visible items and counts across visible statuses. |
+| GET | `/api/requests/{id}` | Visible request by UUID |
+| POST | `/api/requests` | `{"title":"Monitor","description":"Compare spreadsheets side by side."}` → 201 draft |
+| POST | `/api/requests/{id}/transitions` | `{"action":"submit","expectedVersion":1}` → 200 updated record |
+| POST | `/api/drafts/extract` | `{"text":"I need a monitor to compare spreadsheets."}` → 200 suggested title and description |
 
-Open New request → Draft with AI. Only Generate suggestion sends the supplied notes to OpenAI. Leave confidential information out. Review the preview, choose whether to populate the form, edit and save separately. A missing provider or failed request leaves manual entry available. To disable extraction, leave these settings blank.
+Use the version returned by the latest read for `submit`, `cancel`, `approve` or `reject`. Trimmed limits are 160 characters for title, 5,000 for description and 6,000 for AI notes. Unknown fields are rejected. Errors include 400 malformed request, 401 missing session, 403 forbidden, 404 missing or hidden, 409 conflict and 422 validation. Extraction can also return 429, 502 or 503.
 
-## Verify the API
-
-While signed in as Creator A, run these same-origin calls in the browser console on the FlowDesk page. The browser supplies the session cookie and Origin. Do not share cookies.
-
-```js
-const post = async (path, data) => {
-  const response = await fetch(path, {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data)
-  });
-  return [response.status, await response.json()];
-};
-const [status, { data: draft }] = await post("/api/requests", {
-  title: "Monitor", description: "Second screen for development"
-});
-console.log(status, draft); // 201, DRAFT, version 1
-const path = "/api/requests/" + draft.id;
-console.log(await (await fetch(path)).json());
-console.log(await post(path + "/transitions", { action: "submit", expectedVersion: 1 }));
-console.log(await fetch("/api/requests?status=SUBMITTED").then(r => r.json()));
-```
-
-Record the ID. Creator B should get 404 for its detail URL. As Reviewer, re-create the post helper above and use the recorded UUID in place of the placeholder.
-
-```js
-await post("/api/requests/<UUID>/transitions", { action: "approve", expectedVersion: 2 });
-```
-
-Expect APPROVED and version 3. Repeating the same call returns 409. After sign-out, GET /api/requests returns 401. Responses use data or error envelopes. All mutations require a matching Origin and application/json. See [API contracts](ARCHITECTURE.md#api-contract).
-
-## Verification
+## Testing
 
 ```sh
 npm run lint
@@ -103,32 +127,13 @@ npm run build
 git diff --check
 ```
 
-The local Vitest suite runs the migration in PGlite (single-session PostgreSQL with simulated Auth roles and auth.uid) and compares visibility and every transition with the TypeScript rules. It also uses isolated memory stores, mocked Next.js cookie/header boundaries and simulated Supabase responses. React Testing Library and jsdom exercise the workspace, and mocked provider responses cover extraction. The local tests do not need network access. It exercises the pure workflow, service, repository, validation and actual route functions.
+The default suite needs no live services. It exercises the UI, API, role and ownership rules, concurrency and migrations in embedded PostgreSQL with simulated Auth identities. PGlite cannot verify independent database sessions. Run `npm audit` and `npm audit --omit=dev` with registry access for current dependency checks.
 
-### Live integration suite
+### Live tests
 
-Use a disposable Supabase project with the migration and users above. Tests create persistent synthetic requests, attempt writes that should be denied and sign out their own sessions. Never run against production. Put these settings in .env.integration.local (ignored), with test-only credentials.
+Use dedicated accounts and an isolated managed test project. Live tests write persistent synthetic records. Do not use production data. The browser suite starts a separate local Next.js server on port 3219, verifies real sign-ins and uses independent Chromium contexts.
 
-```dotenv
-TEST_SUPABASE_URL=
-TEST_SUPABASE_PUBLISHABLE_KEY=
-TEST_A_EMAIL=
-TEST_A_PASSWORD=
-TEST_B_EMAIL=
-TEST_B_PASSWORD=
-TEST_REVIEWER_EMAIL=
-TEST_REVIEWER_PASSWORD=
-```
-
-Run `npm run test:integration`. The suite requires the settings and fails if they are missing. It checks anonymous access, profile escalation, direct writes, row visibility, forged inputs, stale versions and concurrent RPCs using independent clients. Delete the disposable project after testing if it is no longer needed.
-
-### Live Playwright acceptance tests
-
-Use the managed assessment project and three dedicated, provisioned accounts. These tests sign in through the application, write persistent synthetic records and exercise real workflow decisions. Never use a production tenant. Each new record has an `FD-E2E-` UUID title prefix. Tests do not delete records, act on unrelated requests or reset the database. Avoid simultaneous runs or manual changes to the same accounts during count checks.
-
-1. Install dependencies with `npm ci` and the matching Chromium binary with `npx playwright install chromium` if needed.
-2. Set `FLOWDESK_MODE=supabase`, the managed HTTPS project URL and publishable key in the ignored `.env.local`. Set `AI_API_KEY` and `AI_MODEL` for the paid test. This suite rejects demo mode. The local server expects a standard Supabase project hostname.
-3. Add the following properties to the ignored `.env.e2e.local`, using distinct accounts with the specified roles. Quote passwords containing spaces or # characters. Restrict both local files with `chmod 600 .env.local .env.e2e.local`.
+Set the six names below in an ignored `.env.e2e.local`. Keep managed settings in `.env.local`. Restrict both files to the owner. Never share session files, diagnostics or HTML reports publicly.
 
 ```dotenv
 E2E_CREATOR_A_EMAIL=
@@ -139,20 +144,20 @@ E2E_REVIEWER_EMAIL=
 E2E_REVIEWER_PASSWORD=
 ```
 
-Run from the repository root:
-
 ```sh
-npm run test:e2e -- --list
-npm run test:e2e
+npx playwright install chromium
+npm run test:e2e -- --grep-invert @paid
+npm run test:e2e -- --grep @paid
 npm run test:e2e:report
 ```
 
-The runner starts its own loopback-only Next.js development server on port 3219 from an isolated source copy in `playwright/.server/`. Leave the port free. No existing server is reused. Restart the suite after application changes. Login setup verifies the dashboard for each account and opens a separate session for logout. It writes session state to private temporary files, removed on normal teardown. Tests load independent browser contexts from those sessions. Browser requests supplement UI interactions for forbidden actions, stale versions and concurrent conflicts. Responsive checks cover desktop, phone and tablet layout and controls in Chromium, not physical devices or visual snapshots.
+The second test command makes one paid extraction attempt. Alternatively, `npm run test:e2e` runs both groups. Use `test:e2e:headed` or `test:e2e:ui` with npm for debugging. Tests use unique titles and leave records intact. Browser automation requires loopback access and external connectivity.
 
-- `npm run test:e2e:headed` shows Chromium.
-- `npm run test:e2e:ui` opens the interactive runner. Selecting a test again repeats its live effects.
-- `npm run test:e2e -- --grep-invert @paid` omits the OpenAI case. The complete suite includes one generation attempt, no automatic retries. The AI case requires a working model, quota and network access.
-- `npm run test:e2e:report` serves the latest local HTML report. Discovery or startup failures do not establish a test pass. Check the executed count and any setup error.
-- `npm audit` and `npm audit --omit=dev` require npm registry access.
+For direct RLS, RPC and concurrent database checks, run `npm run test:integration` with an ignored `.env.integration.local` containing `TEST_SUPABASE_URL`, `TEST_SUPABASE_PUBLISHABLE_KEY`, `TEST_A_EMAIL`, `TEST_A_PASSWORD`, `TEST_B_EMAIL`, `TEST_B_PASSWORD`, `TEST_REVIEWER_EMAIL` and `TEST_REVIEWER_PASSWORD`. This suite attempts writes that should be denied. Use a disposable project.
 
-Keep reports, UI-mode diagnostics, session files and test results private. Normal runs disable tracing, screenshots and video. Do not enable verbose protocol logs or share artifacts containing authenticated data. If a process is forcibly killed, its private temporary session directory or isolated source copy may remain. A sandbox that denies loopback binding (EPERM), Chromium launch or external DNS cannot run this suite. Use a normal Mac terminal with network access in that case.
+## Vercel deployment
+
+1. Review the Git history and publish the approved repository. In Vercel, choose **Add New → Project** and import it. Use the repository root, the [Next.js preset](https://vercel.com/docs/frameworks/full-stack/nextjs), Node.js 22.x, `npm ci` and `npm run build`. Leave the output directory at its framework default.
+2. Configure the five [environment variables](#environment) for Production **before building**. Keep AI credentials server-only. Use separate test credentials and a test project for previews. Never upload local environment files or E2E logins. [Variable changes require a new deployment](https://vercel.com/docs/environment-variables).
+3. Deploy over HTTPS. Set Supabase **Authentication → URL Configuration → Site URL** to the production origin. Restrict [redirect URLs](https://supabase.com/docs/guides/auth/redirect-urls) to intended destinations. The current password flow needs no OAuth callback.
+4. Verify the URL from a signed-out browser. Check that anonymous access redirects to sign-in, no demo selector appears, both roles can sign in and a submitted request persists through a decision and reload. Verify AI extraction once with synthetic notes. Share reviewer access through a private channel.

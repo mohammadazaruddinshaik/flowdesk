@@ -1,6 +1,5 @@
 # FlowDesk working agreements
 
-- Phase 1 ends at the scaffold. Wait for architecture review before adding database, authentication, workflow, dashboards or AI.
 - Read REQUIREMENTS.md and ARCHITECTURE.md first. Keep decisions and README setup instructions current. Flag conflicting requirements.
 - Use strict TypeScript, App Router, Tailwind and small components. Prefer server components. Add client boundaries only for interaction. Keep keyboard access and mobile layouts usable.
 - Keep src/app/api handlers thin. Separate strict Zod schemas, pure workflow rules, services and adapters. Avoid generic mutation endpoints and new frameworks.
