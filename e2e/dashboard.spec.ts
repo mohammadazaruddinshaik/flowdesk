@@ -126,6 +126,10 @@ test("one real OpenAI suggestion remains editable before saving and persists on 
   const description = dialog(a).getByLabel("Description", { exact: true });
   await expect(title).toHaveValue("");
   await button(a, "Use suggestion").click();
+  for (const field of [title, description]) {
+    await expect(field).toBeVisible();
+    await expect(field).toBeEditable();
+  }
   await expect(title).toHaveValue(data.title);
   await expect(description).toHaveValue(data.description);
   const edited = key + " " + Array.from<string>(data.title).slice(0, 90).join("").trim();

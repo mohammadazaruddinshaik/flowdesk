@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { LoaderCircle, Sparkles } from "lucide-react";
 import type { Draft, Request } from "@/domain/workflow";
 import { creation } from "@/domain/validation";
@@ -8,6 +8,8 @@ import { Modal } from "./request-ui";
 export function NewRequest({ enabled, close, saved }: {
   enabled: boolean; close: () => void; saved: (row: Request) => void;
 }) {
+  const titleId = useId();
+  const descriptionId = useId();
   const [draft, setDraft] = useState({ title: "", description: "" });
   const [text, setText] = useState("");
   const [suggestion, setSuggestion] = useState<Draft>();
@@ -61,16 +63,20 @@ export function NewRequest({ enabled, close, saved }: {
       </div> : <p className="mt-2 text-sm text-slate-600">AI drafting is not configured for this workspace. Use the form below.</p>}
     </details>
     <form onSubmit={save} className="grid gap-5" noValidate>
-      <label>Title
-        <input className="field" required placeholder="Give your request a clear title" disabled={!!busy}
+      <div>
+        <label htmlFor={titleId}>Title</label>
+        <input id={titleId} aria-describedby={fields.title ? titleId + "-error" : undefined}
+          className="field" required placeholder="Give your request a clear title" disabled={!!busy}
           value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })} aria-invalid={!!fields.title}/>
-        {fields.title && <span className="text-rose-700" role="alert">Enter a title of 1–160 characters.</span>}
-      </label>
-      <label>Description
-        <textarea className="field" required rows={5} placeholder="Explain what you need and why." disabled={!!busy}
+        {fields.title && <span id={titleId + "-error"} className="text-sm text-rose-700" role="alert">Enter a title of 1–160 characters.</span>}
+      </div>
+      <div>
+        <label htmlFor={descriptionId}>Description</label>
+        <textarea id={descriptionId} aria-describedby={fields.description ? descriptionId + "-error" : undefined}
+          className="field" required rows={5} placeholder="Explain what you need and why." disabled={!!busy}
           value={draft.description} onChange={e => setDraft({ ...draft, description: e.target.value })} aria-invalid={!!fields.description}/>
-        {fields.description && <span className="text-rose-700" role="alert">Enter a description of 1–5,000 characters.</span>}
-      </label>
+        {fields.description && <span id={descriptionId + "-error"} className="text-sm text-rose-700" role="alert">Enter a description of 1–5,000 characters.</span>}
+      </div>
       <p className="text-sm text-slate-500">Check your wording before saving. Saved drafts can be submitted or cancelled, but their text is final.</p>
       {error && <div role="alert" className="alert">{error}</div>}
       <div className="flex justify-end gap-3">

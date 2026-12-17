@@ -123,3 +123,27 @@ it("gives the draft dialog distinct accessible close controls without saving", (
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it("keeps exact labels and editable values for both fields after Use suggestion", async () => {
+  mount(false, []);
+  click("New request");
+  fireEvent.click(screen.getByText("Draft with AI"));
+  input(/What do you need/, "I need a monitor for spreadsheets.");
+  const generated = { title: "Monitor request", description: "Review spreadsheets.\nCompare reports." };
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ data: generated }));
+  click("Generate suggestion");
+  await screen.findByText("Use suggestion");
+  click("Use suggestion");
+
+  const form = within(screen.getByRole("dialog"));
+  for (const [name, value] of [["Title", generated.title], ["Description", generated.description]]) {
+    const field = form.getByRole<HTMLInputElement | HTMLTextAreaElement>("textbox", { name });
+    // Playwright's exact getByLabel reads the entire associated label's text.
+    expect(field.labels?.[0].textContent?.trim()).toBe(name);
+    expect(field.value).toBe(value);
+    expect(field.disabled || field.readOnly).toBe(false);
+    fireEvent.change(field, { target: { value: value + " edited" } });
+    expect(field.value).toBe(value + " edited");
+  }
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
