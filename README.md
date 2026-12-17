@@ -1,22 +1,19 @@
 # FlowDesk
 
-Request management backend with a minimal sign-in page and authenticated API inspection. See [requirements](REQUIREMENTS.md), [architecture](ARCHITECTURE.md) and [working agreements](AGENTS.md). Dashboard and AI provider work are deferred.
+FlowDesk is a role-based request workspace. Creators save, submit and cancel their requests. Reviewers decide submitted requests and inspect past decisions. See [requirements](REQUIREMENTS.md), [architecture](ARCHITECTURE.md) and [working agreements](AGENTS.md).
 
 ## Install and run
 
-Use Node.js 22 LTS (22.14 or newer) and npm. This checkout needs a one-time install of the runtime packages missing from the offline cache. Run from the project root with npm registry access.
+Use Node.js 22 LTS (22.14 or newer) and npm. For an isolated local demo, start a single development server with an explicit mode override. This leaves any existing Supabase configuration file untouched.
 
 ```sh
 npm ci
-npm install @supabase/supabase-js@2 @supabase/ssr server-only
-npm run dev -- --hostname localhost
+FLOWDESK_MODE=demo npm run dev -- --hostname localhost
 ```
-
-Once the three dependencies are recorded in package.json and package-lock.json, subsequent clean installs only need npm ci. No Supabase project or credentials are needed for demo mode.
 
 Open http://localhost:3000/sign-in and choose Creator A, Creator B or Reviewer. Sign out and switch accounts to inspect visibility. Use separate browser profiles for simultaneous sessions. Data and opaque sessions are process-local and reset on restart. Use a single local dev server. Do not expose it through a tunnel or reverse proxy.
 
-Local development defaults to demo. If .env.local exists, set FLOWDESK_MODE=demo and restart. Demo accepts loopback hosts only. Production builds can be compiled without credentials. Running a production server requires Supabase mode and an HTTPS origin. There is no fallback to demo on production, Vercel, Render or Netlify.
+Demo requires explicit FLOWDESK_MODE=demo in development. For normal Supabase use, stop that process and run npm run dev with the settings below. Demo accepts loopback hosts only. Production builds can be compiled without credentials. Running a production server requires Supabase mode and an HTTPS origin. There is no fallback to demo on production, Vercel, Render or Netlify.
 
 ## Supabase setup
 
@@ -42,6 +39,19 @@ NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_<replace>
 ```
 
 6. Restart the development server. The email/password form replaces the account chooser. Sign in with each provisioned account. An account without a profile must be denied access. See the [Supabase SSR guide](https://supabase.com/docs/guides/auth/server-side/nextjs) for cookie handling.
+
+## Verify the workspace
+
+1. In Creator A, select New request and save a draft. Check the wording before saving. Saved text is final. Open details and submit for review.
+2. Sign in as Creator B in another browser profile and confirm the item is absent. Sign in as Reviewer to inspect the submitted item. Approve or reject and confirm. Check Decision history.
+3. Return to Creator A and refresh. Verify the decision and last update. Try cancelling a separate draft and a submitted request. Use search, the metric cards, navigation and status selector to narrow the list.
+4. Timestamps are UTC. The progress indicator shows workflow steps, without invented event times. History shows final decisions across the visible workspace, not an audit log.
+
+## Optional AI drafting
+
+Set AI_API_KEY and AI_MODEL in the server environment and restart. Use an OpenAI project API key and a model supporting [structured output via Responses](https://developers.openai.com/api/docs/guides/structured-outputs). Keep both values server-side. No additional SDK or database migration is required.
+
+Open New request → Draft with AI. Only Generate suggestion sends the supplied notes to OpenAI. Leave confidential information out. Review the preview, choose whether to populate the form, edit and save separately. A missing provider or failed request leaves manual entry available. To disable extraction, leave these settings blank.
 
 ## Verify the API
 
@@ -83,7 +93,7 @@ npm run build
 git diff --check
 ```
 
-The local Vitest suite runs the migration in PGlite (single-session PostgreSQL with simulated Auth roles and auth.uid) and compares visibility and every transition with the TypeScript rules. It also uses isolated memory stores, mocked Next.js cookie/header boundaries and simulated Supabase responses. It does not need network access. It exercises the pure workflow, service, repository, validation and actual route functions.
+The local Vitest suite runs the migration in PGlite (single-session PostgreSQL with simulated Auth roles and auth.uid) and compares visibility and every transition with the TypeScript rules. It also uses isolated memory stores, mocked Next.js cookie/header boundaries and simulated Supabase responses. React Testing Library and jsdom exercise the workspace, and mocked provider responses cover extraction. The local tests do not need network access. It exercises the pure workflow, service, repository, validation and actual route functions.
 
 ### Live integration suite
 

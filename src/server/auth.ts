@@ -33,8 +33,8 @@ export async function context(readOnly = false) {
     const { sessions, repository } = demo();
     const session = sessions.get(current.token);
     if (!session || session.expires <= Date.now()) throw new AppError("UNAUTHENTICATED");
-    return { actor: session.actor, service: new RequestService(session.actor, repository) };
+    return { account: session.label, actor: session.actor, service: new RequestService(session.actor, repository) };
   }
   const actor = await resolveUser(current.client);
-  return { actor, service: new RequestService(actor, supabaseRepository(current.client, actor)) };
+  return { account: "My account", actor, service: new RequestService(actor, supabaseRepository(current.client, actor)) };
 }

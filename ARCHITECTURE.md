@@ -1,10 +1,10 @@
 # FlowDesk design proposal
 
-The approved backend uses one Next.js deployment and two interchangeable storage implementations. The dashboard and extraction provider remain future work.
+The approved backend uses one Next.js deployment and two interchangeable storage implementations. The protected dashboard loads visible records from the service. Search, metrics, status filtering and paging operate on that scoped snapshot. Refresh and window focus reload it. Each transition submits the displayed version. Conflicts reload data without replaying the operation.
 
 ## Implementation boundaries
 
-- The root page verifies the session before showing an API inspection link. The public sign-in page uses server actions for password sign-in and local sign-out. No browser Supabase client is needed. The SSR client uses getUser and reads the caller’s own profile. Next.js Proxy refreshes cookies for root page renders. Route Handlers and server actions manage their own cookie updates. Authorization always runs at the data boundary.
+- The root page verifies the session before rendering the role-aware workspace. The public sign-in page uses server actions for password sign-in and local sign-out. No browser Supabase client is needed. The SSR client uses getUser and reads the caller’s own profile. Next.js Proxy refreshes cookies for root page renders. Route Handlers and server actions manage their own cookie updates. Authorization always runs at the data boundary.
 - Only development on a loopback host may use synthetic accounts. A random session token expires after eight hours. The server stores the identity and accepts only predefined account labels during local sign-in. Production requires explicit Supabase mode, HTTPS project URL and publishable key at runtime. Both pages render dynamically.
 - The API accepts JSON bodies up to 80 KiB, checks same-origin mutations, rejects duplicate status filters and marks responses private and no-store. List responses contain items and counts. Counts ignore the selected filter and include only visible rows. The Supabase adapter reads ordered pages before aggregation. For larger datasets move aggregation and pagination into the database.
 - The migration implements create_draft(payload jsonb) and transition_request(request_id uuid, payload jsonb). The restricted writer owns functions only. Each call checks the Supabase identity, scoped profile and exact JSON shape. FD401, FD403, FD404, FD409, FD410 and FD422 map to authentication, authorization, visibility, stale version, invalid transition and validation errors respectively. Unknown errors are redacted.
@@ -26,7 +26,7 @@ The approved backend uses one Next.js deployment and two interchangeable storage
 | GET /api/requests/{id} | UUID | 200 request |
 | POST /api/requests | title, description | 201 saved draft |
 | POST /api/requests/{id}/transitions | action and expectedVersion | 200 updated request |
-| POST /api/drafts/extract (deferred) | text | 200 editable title and description |
+| POST /api/drafts/extract | text | 200 editable title and description |
 
 Proposed limits after trimming are 1–160 characters for title, 1–5000 for description and 1–6000 for extraction input. Reject unknown keys. Accept only submit, cancel, approve or reject and a positive integer version. No general status setter.
 
@@ -49,12 +49,14 @@ Revoke direct table writes from public, anonymous and authenticated clients. Use
 
 For transitions lock the request row, verify visibility and version, derive the target from the same allowed edges and update only status, timestamp and version with a version predicate. A competing decision waits and then fails on stale version or lost visibility. Return 404 if visibility is lost. A failed check rolls back. Exercise the TypeScript and SQL rules against the same matrix to catch drift. Test direct writes, profile escalation, forged RPC inputs and concurrent approve/reject/cancel with separate sessions.
 
-## Optional extraction (future)
+## Optional extraction
+
+The server calls OpenAI Responses over HTTPS with store disabled, a strict JSON schema and a 15-second timeout. AI_API_KEY and AI_MODEL are server-only. Both must be configured. A process-local limiter permits five attempts per authenticated Creator per minute. Instances have independent counters, so use provider spending controls for deployed workloads. The suggestion appears separately until the Creator applies it.
 
 Only a Creator's explicit action sends the supplied prose to a server-only provider adapter. Use a bounded timeout, per-user throttling and structured output with no tools. Treat prose and output as untrusted. Parse with the same strict title and description schema. Render plain text for review and allow edits before a separate create call. Preserve existing form data on failure. Avoid logging prompts, responses and secrets. No provider access to repositories or role decisions.
 
 ## Local mode and deployment
 
-Default local development to demo with seeded synthetic accounts including two Creators and a Reviewer. A local-only account chooser selects a fixture through a server-managed session with an opaque HttpOnly cookie. Resolve the role from the fixture. Share a process-local store across those accounts, reset on restart and isolate each test store. Perform version check and mutation synchronously without awaiting between them. Reuse the same services, validators and visibility rules. Disable extraction without credentials.
+Explicit FLOWDESK_MODE=demo enables local development with seeded synthetic accounts including two Creators and a Reviewer. A local-only account chooser selects a fixture through a server-managed session with an opaque HttpOnly cookie. Resolve the role from the fixture. Share a process-local store across those accounts, reset on restart and isolate each test store. Perform version check and mutation synchronously without awaiting between them. Reuse the same services, validators and visibility rules. Disable extraction without credentials.
 
 Hosted environments must require Supabase mode and valid configuration, with no fallback to fixtures. Disable demo routes there. Keep AI credentials server-only. Use Node runtime Route Handlers on Vercel and store durable state in Postgres. Run Vitest service and repository contract tests locally and a separate Supabase integration suite before deployment.

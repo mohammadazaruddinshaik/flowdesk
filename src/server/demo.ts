@@ -8,7 +8,7 @@ const accounts = [
   { label: "Reviewer", id: "00000000-0000-4000-8000-000000000003", role: "REVIEWER" },
 ] as const;
 
-type Session = { actor: User; expires: number };
+type Session = { label: string; actor: User; expires: number };
 function store() {
   return { sessions: new Map<string, Session>(), repository: memoryRepository() };
 }
@@ -24,6 +24,6 @@ export function startSession(label: unknown) {
   const { sessions } = demo();
   for (const [key, item] of sessions) if (item.expires <= Date.now()) sessions.delete(key);
   const token = crypto.randomUUID();
-  sessions.set(token, { actor: { id: account.id, role: account.role }, expires: Date.now() + lifetime * 1000 });
+  sessions.set(token, { label: account.label, actor: { id: account.id, role: account.role }, expires: Date.now() + lifetime * 1000 });
   return token;
 }
