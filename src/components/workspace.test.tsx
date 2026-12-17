@@ -112,3 +112,14 @@ it("confirms cancellation and removes actions once the request is final", async 
   expect(screen.queryByText("Cancel request")).toBeNull();
   expect(screen.getByText("Close details")).toBeTruthy();
 });
+
+it("gives the draft dialog distinct accessible close controls without saving", () => {
+  mount(false, []);
+  click("New request");
+  click("Close");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  click("New request");
+  click("Close dialog");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(fetch).not.toHaveBeenCalled();
+});

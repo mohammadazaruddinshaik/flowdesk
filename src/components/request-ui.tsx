@@ -50,7 +50,7 @@ export function Modal({ title, close, busy, children }: {
     className="m-auto max-h-[92dvh] w-[min(580px,94vw)] rounded-2xl bg-white text-slate-900 shadow-xl backdrop:bg-slate-950/45">
     <header className="flex items-center justify-between border-b border-slate-200 px-5 py-4 sm:px-7">
       <h2 id="dialog-title" className="text-lg font-semibold">{title}</h2>
-      <button className="icon-btn" aria-label="Close" disabled={busy} onClick={close}><X size={19}/></button>
+      <button className="icon-btn" aria-label="Close dialog" disabled={busy} onClick={close}><X size={19}/></button>
     </header>
     <div className="grid gap-5 p-5 sm:p-7">{children}</div>
   </dialog>;
