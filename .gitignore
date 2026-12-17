@@ -22,3 +22,8 @@ next-env.d.ts
 *.log
 supabase/.temp/
 supabase/.branches/
+
+.env.e2e.local
+playwright-report/
+test-results/
+playwright/.auth/
