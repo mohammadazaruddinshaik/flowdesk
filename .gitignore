@@ -27,3 +27,5 @@ supabase/.branches/
 playwright-report/
 test-results/
 playwright/.auth/
+playwright/.server/
+blob-report/

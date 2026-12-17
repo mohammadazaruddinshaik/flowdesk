@@ -121,3 +121,38 @@ TEST_REVIEWER_PASSWORD=
 ```
 
 Run `npm run test:integration`. The suite requires the settings and fails if they are missing. It checks anonymous access, profile escalation, direct writes, row visibility, forged inputs, stale versions and concurrent RPCs using independent clients. Delete the disposable project after testing if it is no longer needed.
+
+### Live Playwright acceptance tests
+
+Use the managed assessment project and three dedicated, provisioned accounts. These tests sign in through the application, write persistent synthetic records and exercise real workflow decisions. Never use a production tenant. Each new record has an `FD-E2E-` UUID title prefix. Tests do not delete records, act on unrelated requests or reset the database. Avoid simultaneous runs or manual changes to the same accounts during count checks.
+
+1. Install dependencies with `npm ci` and the matching Chromium binary with `npx playwright install chromium` if needed.
+2. Set `FLOWDESK_MODE=supabase`, the managed HTTPS project URL and publishable key in the ignored `.env.local`. Set `AI_API_KEY` and `AI_MODEL` for the paid test. This suite rejects demo mode. The local server expects a standard Supabase project hostname.
+3. Add the following properties to the ignored `.env.e2e.local`, using distinct accounts with the specified roles. Quote passwords containing spaces or # characters. Restrict both local files with `chmod 600 .env.local .env.e2e.local`.
+
+```dotenv
+E2E_CREATOR_A_EMAIL=
+E2E_CREATOR_A_PASSWORD=
+E2E_CREATOR_B_EMAIL=
+E2E_CREATOR_B_PASSWORD=
+E2E_REVIEWER_EMAIL=
+E2E_REVIEWER_PASSWORD=
+```
+
+Run from the repository root:
+
+```sh
+npm run test:e2e -- --list
+npm run test:e2e
+npm run test:e2e:report
+```
+
+The runner starts its own loopback-only Next.js development server on port 3219 from an isolated source copy in `playwright/.server/`. Leave the port free. No existing server is reused. Restart the suite after application changes. Login setup verifies the dashboard for each account and opens a separate session for logout. It writes session state to private temporary files, removed on normal teardown. Tests load independent browser contexts from those sessions. Browser requests supplement UI interactions for forbidden actions, stale versions and concurrent conflicts. Responsive checks cover desktop, phone and tablet layout and controls in Chromium, not physical devices or visual snapshots.
+
+- `npm run test:e2e:headed` shows Chromium.
+- `npm run test:e2e:ui` opens the interactive runner. Selecting a test again repeats its live effects.
+- `npm run test:e2e -- --grep-invert @paid` omits the OpenAI case. The complete suite includes one generation attempt, no automatic retries. The AI case requires a working model, quota and network access.
+- `npm run test:e2e:report` serves the latest local HTML report. Discovery or startup failures do not establish a test pass. Check the executed count and any setup error.
+- `npm audit` and `npm audit --omit=dev` require npm registry access.
+
+Keep reports, UI-mode diagnostics, session files and test results private. Normal runs disable tracing, screenshots and video. Do not enable verbose protocol logs or share artifacts containing authenticated data. If a process is forcibly killed, its private temporary session directory or isolated source copy may remain. A sandbox that denies loopback binding (EPERM), Chromium launch or external DNS cannot run this suite. Use a normal Mac terminal with network access in that case.
