@@ -15,6 +15,22 @@ Demo mode needs no database, containers, cloud accounts or AI key. It uses opaqu
 
 [Architecture](ARCHITECTURE.md) · [Acceptance criteria](REQUIREMENTS.md) · [Compliance report](COMPLIANCE.md) · [Demo script](DEMO.md)
 
+## Live Demo & Evaluation Credentials
+
+Sign in at [https://flowdesk-beta-topaz.vercel.app](https://flowdesk-beta-topaz.vercel.app). These are shared, disposable evaluation accounts. Use fictional data and a unique prefix for your request titles. Sign out between accounts or use separate browser profiles.
+
+| Account | Email | Password |
+| --- | --- | --- |
+| Creator A | `creator.eval@flowdesk.example` | `Creator123` |
+| Creator B | `creator2.eval@flowdesk.example` | `Creator123` |
+| Reviewer | `reviewer.eval@flowdesk.example` | `Reviewer123` |
+
+1. **Create a request.** As Creator A, open **New request**, enter a title and description, and save the draft.
+2. **Try AI drafting.** For a second request, choose **Draft with AI** and describe what you need. Generate a suggestion, review it, apply it, and edit the title before saving. If AI is unavailable, enter both fields manually.
+3. **Submit and check ownership.** Submit both drafts. As Creator B, search for your prefix and verify that neither request appears.
+4. **Approve and reject.** As Reviewer, refresh the submitted queue and search for your prefix. Approve the first request and reject the second, confirming each decision. Refresh Creator A’s dashboard to verify both outcomes.
+5. **Cancel a submission.** As Creator A, create and submit a third request, then cancel it before review. Verify that it shows as **Cancelled** for Creator A and disappears from the Reviewer’s queue after refresh.
+
 ## What each role can do
 
 | Role | Workspace | Permitted actions |
